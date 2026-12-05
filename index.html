@@ -309,6 +309,11 @@ table.wrap td:first-child{white-space:nowrap;color:var(--muted)}
 .bmsel select{min-height:40px;font:14px var(--f-body);color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
 .bmtxt{margin:0;padding-left:18px;display:grid;gap:5px;font-size:13.5px}
 
+.pc0{stroke:var(--main);stroke-width:1.8;stroke-linecap:round}.pc1{stroke:var(--mat);stroke-width:1.8;stroke-linecap:round}
+.lapz{stroke:var(--accent);stroke-width:7;stroke-opacity:.45;stroke-linecap:round}.lapz.bad{stroke:var(--ele)}
+.sixcard summary{list-style:none;cursor:pointer;min-height:40px;display:flex;align-items:center}.sixcard summary::-webkit-details-marker{display:none}.sixcard summary .qh{width:100%}
+.sixon{display:flex;gap:10px;align-items:center;font-size:14px;min-height:40px}.sixon input{width:20px;height:20px;accent-color:var(--accent)}
+
 /* reference */
 .glossary{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
 .glossary div{background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:12px 14px;display:grid;gap:4px;align-content:start}
@@ -429,6 +434,8 @@ footer{padding-top:24px;color:var(--muted);font-size:13px;border-top:1px solid v
         <p class="qn" style="margin:0">Lap length is not given in the plans (assumed). Ask the engineer. 40 × diameter is a common starting point.</p>
       </div>
       <div class="card qty" id="qty"></div>
+      <details class="card sixcard" id="sixCard" hidden open><summary><span class="qh"><span>6m bar plan · tie beams</span><span class="qn">laps by code</span></span></summary>
+        <label class="sixon"><input type="checkbox" id="sixOn"> Use this plan in the 3D view, materials and cutting list</label><div id="sixBody"></div></details>
       <div class="card bmcard" id="bmCard" hidden><div class="qh"><span>Beam bars, drawn</span><span class="qn">tap a beam in 3D, or pick one</span></div>
         <label class="bmsel"><span>Beam</span><select id="bmSel" aria-label="Beam mark"></select></label><div id="bmFig"></div><ul class="bmtxt" id="bmTxt"></ul>
         <p class="qn" style="margin:0">Blue: the main bars. Orange: bars that change size at that end. Read left and right as the beam is named on the framing plan (S1-05).</p></div>
@@ -899,10 +906,43 @@ function trimSeg(s,c){const [a,b]=s,dx=b[0]-a[0],dz=b[1]-a[1],L=Math.hypot(dx,dz
   return[[a[0]+dx*t,a[1]+dz*t],[b[0]-dx*t,b[1]-dz*t]]}
 function beamSolids(lv,lines,yb,yt,w,mat,born,inf){lines.forEach(s=>{const R=brec(s);INF=inf?inf(s):'';prism(lv,1,seg(...s,R?R.w:w),R?yt-R.d:yb,yt,mat,born)});INF=''}
 function beamForms(lv,lines,yb,yt,w,born){lines.forEach(s=>{const R=brec(s);prism(lv,0,seg(...trimSeg(s,170),(R?R.w:w)+60),(R?yt-R.d:yb)-30,yt,'fbox',born)})}
+/* ---------- 6m bar plan for the footing tie beams ----------
+   Laps: Class B tension splice = 1.3 × ld (NSCP 2015 Sec. 425.5 / ACI 318-14 25.5), ld from the simplified
+   Table 25.4.2.3 with C21, Grade 60, cover and spacing >= db: ld = fy/(2.1√fc')·db (≤ 20mm), /(1.7√fc') (≥ 25mm).
+   Where the bar size changes, lap = max(ld of the larger bar, lap of the smaller). Top bars splice in the middle third
+   of a span (support bars run L/3 per Detail 6, S1-05); bottom bars splice centred on an interior column. Ends: 90° hook, 12 db. */
+const LDV={10:431,12:517,16:690,20:862,25:1332,32:1705},LAPB={10:575,12:675,16:900,20:1125,25:1750,32:2225};
+const lapMix=(a,b)=>Math.ceil(Math.max(LDV[Math.max(a,b)],LAPB[Math.min(a,b)])/25)*25;
+const TIE_LINES=[['Row 4',['B1','B2']],['Row 3',['B3','B4']],['Row 2',['B5','B6']],['Row 1',['B7']],['Line A',['B15','B14','B13']],['Line B',['B8','B9']],['Line C',['B10','B11','B12']]];
+let SIX=true;try{SIX=localStorage.getItem('drb-six')!=='0'}catch(e){}
+function colAt(p){let best=null,bd=500;MAIN.forEach(c=>{const d=Math.hypot(c[1]-p[0],c[2]-p[1]);if(d<bd){bd=d;best=c}});return best}
+let SIXC=null;
+function sixPlan(){if(SIXC)return SIXC;const T=LB('tie'),pcs=[],laps=[],lines=[];
+  TIE_LINES.forEach(([name,mks])=>{const segs=mks.map(k=>T.find(x=>x.mk===k)),P0=segs[0][0],Pn=segs[segs.length-1][1],dx=Pn[0]-P0[0],dz=Pn[1]-P0[1],Lt=Math.hypot(dx,dz),u=[dx/Lt,dz/Lt];
+    const cs=[0];segs.forEach(x=>cs.push(cs[cs.length-1]+segL(x)));const cols=cs.map(c=>colAt([P0[0]+u[0]*c,P0[1]+u[1]*c])[0]);
+    const c0=colAt(P0),c1=colAt(Pn),e0=-(c0[3]/2-50),e1=Lt+(c1[3]/2-50);const LN={name,P0,u,Lt,cs,cols,mks};lines.push(LN);
+    const spanOf=x=>{for(let k=0;k<segs.length;k++)if(x<=cs[k+1]+1)return k;return segs.length-1};
+    ['top','bot'].forEach(layer=>{const z=[];
+      segs.forEach((sg,k)=>{const Rr=brec(sg),B=layer==='top'?Rr.top:Rr.bot,L=cs[k+1]-cs[k];[[cs[k],cs[k]+L/3,B[0]],[cs[k]+L/3,cs[k]+2*L/3,B[1]],[cs[k]+2*L/3,cs[k+1],B[2]]].forEach(([a,b,sp])=>z.push({a,b,d:bD(sp),n:bN(sp)}))});
+      z[0].a=e0;z[z.length-1].b=e1;const runs=[];z.forEach(q=>{const r=runs[runs.length-1];if(r&&r.d===q.d)r.b=q.b;else runs.push({...q})});
+      for(let i=0;i<runs.length-1;i++){const A1=runs[i],B1=runs[i+1],lm=lapMix(A1.d,B1.d),at=A1.b;if(A1.d>B1.d)A1.b+=lm;else B1.a-=lm;
+        laps.push({line:name,layer,a:Math.min(A1.b,B1.a),b:Math.max(A1.b,B1.a),len:lm,mix:[Math.min(A1.d,B1.d),Math.max(A1.d,B1.d)],why:`size change at the L/3 point of ${mks[spanOf(at)]} (Detail 6, S1-05)`,ok:true})}
+      const allowed=layer==='top'?segs.map((sg,k)=>{const L=cs[k+1]-cs[k];return[cs[k]+L/3,cs[k]+2*L/3,k]}):cs.slice(1,-1).map((c,k)=>[c,c,k+1]);
+      runs.forEach((r,ri)=>{const d=r.d,lap=LAPB[d],tail=12*d,hs=ri===0?tail:0,he=ri===runs.length-1?tail:0;let a=r.a,first=true,g=0;const list=[];
+        while(g++<12){const need=r.b-a+(first?hs:0)+he;if(need<=6000){list.push({a,b:r.b});break}
+          const lim=a+6000-(first?hs:0);let best=null,bk=null;
+          allowed.forEach(([x0,x1,k])=>{let pc=layer==='top'?Math.min(x1-lap/2,lim-lap/2):x0;if(layer==='top'&&pc<x0+lap/2)return;if(pc+lap/2<=lim&&pc-lap/2>a+300&&pc+lap/2<r.b-300&&(best===null||pc>best)){best=pc;bk=k}});
+          let ok=true;if(best===null){best=lim-lap/2;ok=false}
+          list.push({a,b:best+lap/2});laps.push({line:name,layer,a:best-lap/2,b:best+lap/2,len:lap,d,ok,
+            why:layer==='top'?(ok?`middle third of ${mks[bk]}`:'⚠ no room in a middle third: ask the engineer'):(ok?`centred on column ${cols[bk]}`:'⚠ no interior column in reach: ask the engineer')});a=best-lap/2;first=false}
+        list.forEach((pc,k)=>{const hA=k===0&&hs>0,hB=k===list.length-1&&he>0;pcs.push({line:name,layer,d,n:r.n,a:pc.a,b:pc.b,cut:pc.b-pc.a+(hA?tail:0)+(hB?tail:0),hookA:hA,hookB:hB,idx:pcs.filter(x=>x.line===name&&x.layer===layer).length})})})})});
+  return SIXC={pcs,laps,lines}}
+const sixPt=(L,x)=>[L.P0[0]+L.u[0]*x,L.P0[1]+L.u[1]*x];
+let CAGE_NOBARS=false;
 function beamCages(lv,lines,yb,yt,w,endN,endSp,midSp,born){
   lines.forEach(s0=>{const R=brec(s0),W=R?R.w:w,YB=R?yt-R.d:yb,h=W/2-45,st=stirOptZ(R?R.st:[[endN,endSp],[0,midSp],[endN,endSp]]).st;
     const s=trimSeg(s0,160),a=s[0],b=s[1],dx=b[0]-a[0],dz=b[1]-a[1],L=Math.hypot(dx,dz),ux=dx/L,uz=dz/L,nx=-uz,nz=ux;
-    [[YB+45,-h],[YB+45,h],[yt-45,-h],[yt-45,h]].forEach(([y,o])=>ln(lv,1,[a[0]-ux*220+nx*o,y,a[1]-uz*220+nz*o],[b[0]+ux*220+nx*o,y,b[1]+uz*220+nz*o],'mb',born));
+    if(!CAGE_NOBARS)[[YB+45,-h],[YB+45,h],[yt-45,-h],[yt-45,h]].forEach(([y,o])=>ln(lv,1,[a[0]-ux*220+nx*o,y,a[1]-uz*220+nz*o],[b[0]+ux*220+nx*o,y,b[1]+uz*220+nz*o],'mb',born));
     stirPos(L,st).forEach(v=>{const px=a[0]+ux*v,pz=a[1]+uz*v,o=h+7;
       pg(lv,1,[[px-nx*o,YB+38,pz-nz*o],[px-nx*o,yt-38,pz-nz*o],[px+nx*o,yt-38,pz+nz*o],[px+nx*o,YB+38,pz+nz*o]],'tl',born)})})}
 
@@ -1044,7 +1084,7 @@ function build(i){prims=[];GLOW=[];if(i===23)scenery(23);const fin=i>=23,fm=fin?
   if(i>=3&&i<=7)colBarsAt(MAIN,-1730,3450,2,3,true);
   if(i>=3&&i<=6)MAIN.forEach(c=>[-1650,-1500,-1350,-1200].forEach(y=>tie(2,c[1],c[2],c[3]/2-32,c[3]/2-32,y,3)));
   const TB=LB('tie');
-  if(i>=6&&i<=7)beamCages(1,TB,-400,-100,200,9,75,90,6);
+  if(i>=6&&i<=7){CAGE_NOBARS=SIX;beamCages(1,TB,-400,-100,200,9,75,90,6);CAGE_NOBARS=false;if(SIX)sixDraw(6)}
   if(i===7){colTies(MAIN,2,-1500,2250,400,7);colForms(MAIN,2,-1500,2250,7)}
   if(i>=8){colSolid(MAIN,2,i>=23?-200:-1500,2250,fm,8,'garage storey');if(i<23)beamSolids(1,TB,-400,-100,200,'conc',8,s=>beamTxt(s,0))}
   if(i>=8&&i<=14)colBarsAt(MAIN,2250,3450,4,8,false);
@@ -1144,11 +1184,29 @@ function infoWall(s,h){const L=m(segL(s)),a=L*m(h);return `CHB wall 150mm|${L.to
 
 /* quantities per step */
 function Q(){const it=[];let g='60';return{it,set G(v){g=v},c:(cls,v,lbl)=>it.push({k:'c',cls,v,lbl}),b:(d,len,n,lbl)=>it.push({k:'b',d,len,n,lbl,g}),bt:(d,tot,lbl)=>it.push({k:'b',d,len:tot,n:1,tot:true,lbl,g}),x:(lbl,v,u)=>it.push({k:'x',lbl,v,u})}}
+function sixDraw(born){const SP=sixPlan(),h=55;
+  SP.pcs.forEach(pc=>{const L=SP.lines.find(x=>x.name===pc.line),y=(pc.layer==='top'?-145:-355)+(pc.idx%2?(pc.layer==='top'?-14:14):0),A=sixPt(L,pc.a),B=sixPt(L,pc.b),nx=-L.u[1],nz=L.u[0],cls='pc'+(pc.idx%2);
+    [-h,h].forEach(o=>{ln(1,1,[A[0]+nx*o,y,A[1]+nz*o],[B[0]+nx*o,y,B[1]+nz*o],cls,born);
+      const hk=12*pc.d,dy=pc.layer==='top'?-hk:hk;if(pc.hookA)ln(1,1,[A[0]+nx*o,y,A[1]+nz*o],[A[0]+nx*o,y+dy,A[1]+nz*o],cls,born);if(pc.hookB)ln(1,1,[B[0]+nx*o,y,B[1]+nz*o],[B[0]+nx*o,y+dy,B[1]+nz*o],cls,born)})});
+  SP.laps.forEach(lp=>{const L=SP.lines.find(x=>x.name===lp.line),y=lp.layer==='top'?-152:-348,A=sixPt(L,lp.a),B=sixPt(L,lp.b);ln(1,1.2,[A[0],y,A[1]],[B[0],y,B[1]],lp.ok?'lapz':'lapz bad',born)})}
+function sixLapInfo(lp){const L=sixPlan().lines.find(x=>x.name===lp.line),c=(lp.a+lp.b)/2;
+  return lp.mix?`Size change lap · ${lp.layer==='top'?'top':'bottom'} bars, ${lp.line}|${lp.mix[1]}mm bars lap the ${lp.mix[0]}mm bars by ${lp.len}mm|Lap = larger of ld of ${lp.mix[1]}mm (${LDV[lp.mix[1]]}) and the ${lp.mix[0]}mm Class B lap (${LAPB[lp.mix[0]]}) · NSCP 2015 / ACI 318-14 25.5|At ${m(c).toFixed(2)}m from column ${L.cols[0]} · ${lp.why}`
+   :`Lap splice · ${lp.layer==='top'?'top':'bottom'} bars ${lp.d}mm, ${lp.line}|Lap ${lp.len}mm = Class B tension splice, 1.3 × ld (NSCP 2015 Sec. 425.5 / ACI 318-14 25.5; C21, Grade 60)|Centre ${m(c).toFixed(2)}m from column ${L.cols[0]} · ${lp.why}|Both bars of the layer lap here (Class B allows 100% spliced) · tie each lap at both ends and the middle|Keep stirrups at 100mm or less over the lap (assumed; ask the engineer)`}
+function sixHTML(){const SP=sixPlan();let rows='';
+  SP.lines.forEach(L=>{const cell=layer=>{const P=SP.pcs.filter(p=>p.line===L.name&&p.layer===layer),Lp=SP.laps.filter(x=>x.line===L.name&&x.layer===layer);
+      return P.map(p=>`${p.n} × <b>${p.d}mm ${m(p.cut).toFixed(2)}m</b> <span class="qn">(${m(p.a).toFixed(2)}→${m(p.b).toFixed(2)}${p.hookA||p.hookB?', hook':''})</span>`).join('<br>')+(Lp.length?'<br><span class="qn">laps: '+Lp.map(x=>`${x.len}mm at ${m((x.a+x.b)/2).toFixed(2)}m (${x.mix?x.mix.join('→')+'mm size change':x.why})`).join('; ')+'</span>':'')};
+    rows+=`<tr><td><b>${L.name}</b><br><span class="qn">${L.mks.join(' + ')} · ${L.cols[0]} → ${L.cols[L.cols.length-1]} · ${m(L.Lt).toFixed(2)}m</span></td><td>${cell('top')}</td><td>${cell('bot')}</td></tr>`});
+  const G={};SP.pcs.forEach(p=>{const g=G[p.d]||(G[p.d]=[]);for(let k=0;k<p.n;k++)g.push(p.cut)});
+  const buy=Object.keys(G).sort((a,b)=>a-b).map(d=>{const bins=[];G[d].sort((a,b)=>b-a).forEach(x=>{let bb=bins.find(y=>y.left>=x-1e-6);if(!bb){bb={left:6000};bins.push(bb)}bb.left-=x});const off=bins.reduce((t,b)=>t+b.left,0);
+    return `<li><b>${d}mm</b>: ${G[d].length} pieces → buy <b>${bins.length}</b> × 6m bars · offcuts ${m(off).toFixed(1)}m (${Math.round(off/(bins.length*6000)*100)}%)</li>`}).join('');
+  return `<ul class="bmtxt"><li>Every piece is 6m or shorter (hook tails included). Long lines are joined with lap splices.</li><li>Top bars lap in the <b>middle third</b> of a span. The support bars cover L/3 at each end (Detail 6, S1-05).</li><li>Bottom bars lap <b>centred on an interior column</b>, where the bottom bars carry the least tension in a tie beam.</li><li>Lap lengths are Class B tension splices, 1.3 × ld (NSCP 2015 / ACI 318-14, C21, Grade 60): 12mm <b>675</b> · 16mm <b>900</b> · 20mm <b>1,125</b>.</li><li>Ends: 90° hook into the end column, tail 12 × bar size.</li></ul>
+    <div class="qwrap"><table class="cutt"><thead><tr><th>Line</th><th>Top bars (pieces)</th><th>Bottom bars (pieces)</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <ul class="bmtxt">${buy}</ul><p class="qn" style="margin:0">Positions are measured from the first column of each line. The plans give no lap lengths; these follow the code and need the engineer's sign-off (it is on the Ask the engineer list).</p>`}
 function beamQ(q,lines,w,d,top,bot,st,slabT,stage){const bar=t=>{const x=t.split('-#');return[+x[0],+x[1]]};
   lines.forEach(s=>{const L=m(segL(s)),R=brec(s);
-    if(stage!=='bars'){q.c('C21',Math.max(0,L-0.3)*m(R?R.w:w)*m((R?R.d:d)-slabT));return}
+    if(stage!=='bars'&&stage!=='stir'){q.c('C21',Math.max(0,L-0.3)*m(R?R.w:w)*m((R?R.d:d)-slabT));return}
     if(!R){q.b(top[1],L+0.6,top[0],'beam top bars');q.b(bot[1],L+0.6,bot[0],'beam bottom bars');const so=stirOpt(st);q.G=so.g;q.b(so.d,stirLen(w,d),stirN(segL(s),...so.st),'stirrups');q.G='60';return}
-    [[R.bot,'bottom'],[R.top,'top']].forEach(([B,nm])=>{const mid=bar(B[1]);q.b(mid[1],L+0.6,mid[0],`beam ${nm} bars, continuous`);
+    if(stage!=='stir')[[R.bot,'bottom'],[R.top,'top']].forEach(([B,nm])=>{const mid=bar(B[1]);q.b(mid[1],L+0.6,mid[0],`beam ${nm} bars, continuous`);
       [B[0],B[2]].forEach(e=>{if(e!==B[1]){const x=bar(e);q.b(x[1],L/3+0.4,x[0],`beam ${nm} bars at a support (L/3 assumed)`)}})});
     const sf=R.sfr.match(/(\d)-#(\d+)EF/);if(sf)q.b(+sf[2],L+0.6,2*sf[1],'beam side face bars');
     const so=stirOptZ(R.st);q.G=so.g;q.b(so.d,stirLen(R.w,R.d),so.st.reduce((x,y)=>x+y[0],0),`stirrups ${R.w}×${R.d}`);q.G='60'})}
@@ -1169,7 +1227,7 @@ function qty(i){const q=Q();const TB=LB('tie'),B2=LB('f2'),B3=LB('f3'),BR=LB('ro
   case 3:MAIN.forEach(c=>{const[n,d]=BAR1(c[0]);q.b(d,5.44,n,'column bars, footing to 2nd floor')});{const o=od('ctie');q.G=o?o.g:'60';MAIN.forEach(c=>q.b(o?o.d:12,tieLen(c[3],c[3]),4,`starter ties ${c[3]}×${c[3]}`))}q.G='60';break;
   case 4:MAIN.forEach(c=>{const L=c[4],o=fmatSp(c[0],true),k=Math.floor((L-150)/o.sp)+1;q.G=o.g;q.b(o.d,m(L-150),2*k,'footing top mat')});q.G='60';break;
   case 5:q.c('C21',MAIN.reduce((s,c)=>s+m(c[4])**2*0.3,0),'11 footings');q.x('Footing side forms',r1(MAIN.reduce((s,c)=>s+4*m(c[4])*0.3,0)),'m²');break;
-  case 6:beamQ(q,TB,200,300,[2,16],[2,12],[9,75,90],0,'bars');q.x('Tie beams',TB.length+' spans, '+r1(TB.reduce((s,x)=>s+m(segL(x)),0))+'m total','');break;
+  case 6:if(SIX){beamQ(q,TB,200,300,[2,16],[2,12],[9,75,90],0,'stir');sixPlan().pcs.forEach(p=>q.b(p.d,m(p.cut),p.n,`tie beam ${p.layer==='top'?'top':'bottom'} bar, ${p.line}${p.hookA||p.hookB?' (with hook)':''}`))}else beamQ(q,TB,200,300,[2,16],[2,12],[9,75,90],0,'bars');q.x('Tie beams',TB.length+' spans, '+r1(TB.reduce((s,x)=>s+m(segL(x)),0))+'m total','');break;
   case 7:MAIN.forEach(c=>colTieQ(q,c,-1500,2250,400));
     q.x('Column formwork',r1(formH(MAIN,-1500,2250)),'m²');break;
   case 8:q.c('C28',colH(MAIN,-1500,2250),'ground columns');beamQ(q,TB,200,300,0,0,0,0,'conc');
@@ -1241,6 +1299,7 @@ function dimsSVG(i,w){if(i===23?!dimsFinal:!dimsOn)return'';const fs=w*0.024,o=[
   if(i>=1&&i<=8)MAIN.forEach(c=>T([c[1],-1500,c[2]-c[4]/2-120],`FC${c[0].slice(1)} · ${c[4]}`));
   if(i>=3&&i<=9)MAIN.forEach(c=>T([c[1],i>=8?2450:3600,c[2]],c[0]));
   if(i>=18&&i<=19)UPC.forEach((c,k)=>T([c[1],9250,c[2]],UPN[k]));
+  if((i===6||i===7)&&SIX){const SP=sixPlan(),fs3=fs*0.55;SP.laps.forEach(lp=>{const L=SP.lines.find(x=>x.name===lp.line),c=sixPt(L,(lp.a+lp.b)/2),q=P(c[0],lp.layer==='top'?-20:-520,c[1]);o.push(`<text class="dimt" x="${f(q[0])}" y="${f(q[1])}" font-size="${f(fs3)}" text-anchor="middle" stroke-width="${f(fs3*0.28)}" style="fill:var(--accent-ink)">${lp.layer==='top'?'T':'B'} lap ${lp.len}</text>`)})}
   {const BL={6:['tie',-100],14:['f2',2650],17:['f3',6050],19:['roof',9300]}[i];if(BL){const fs2=fs*0.62;LB(BL[0]).forEach(s=>{const q=P((s[0][0]+s[1][0])/2,BL[1]+80,(s[0][1]+s[1][1])/2);o.push(`<text class="dimt" x="${f(q[0])}" y="${f(q[1])}" font-size="${f(fs2)}" text-anchor="middle" stroke-width="${f(fs2*0.28)}">${s.mk}</text>`)})}}
   const lv=[[-200,'−0.20 sidewalk',0],[0,'±0.00 garage FFL',10],[2650,'+2.65 2nd FFL',15],[6050,'+6.05 3rd FFL',18],[9300,'+9.30 roof beam',20],[9750,'+9.75 parapet',20]].filter(l=>i>=l[2]&&i>=9);
   if(lv.length){const x=AO(ZF)-1400,z=ZF;Ln([x,lv[0][0],z],[x,lv[lv.length-1][0],z]);lv.forEach(([y,t],k)=>{Ln([x-150,y,z],[x+150,y,z]);const alt=y===-200||y===9750;T(alt?[x+250,y-60,z]:[x-250,y-60,z],t,alt?'start':'end')})}
@@ -1439,6 +1498,7 @@ function hits(i){
   if(i===7)MAIN.forEach(c=>HB(98,sq(c[1],c[2],c[3]/2+60,c[3]/2+60),-1500,3450,colCageInfo(c,'garage storey',-1500,2250,450,150,BAR1(c[0]),'full')));
   if(i>=8&&i<=15)MAIN.forEach(c=>{const[n,d]=BAR1(c[0]);HB(98,sq(c[1],c[2],c[3]/2+30,c[3]/2+30),2650,3450,`Column ${c[0]} starter bars|${n}-#${d} sticking up past the 2nd floor|Grade 60 (Fy415)|Lap the 2nd-storey bars here: lap length not given (≈ 40 × bar diameter = ${40*d}mm, confirm with engineer)`)});
   if(i>=6&&i<=7)LB('tie').forEach(s=>{const R=brec(s);HB(98,seg(...trimSeg(s,160),R.w+60),-100-R.d,-100,beamTxt(s))});
+  if(i>=6&&i<=7&&SIX){const SP=sixPlan();SP.laps.forEach(lp=>{const L=SP.lines.find(x=>x.name===lp.line),y=lp.layer==='top'?-152:-348;HB(99,seg(sixPt(L,lp.a),sixPt(L,lp.b),170),y-45,y+45,sixLapInfo(lp))})}
   if(i===9)HB(1,LOWF,-60,-40,sofMeshInfo());
   if(i===14){LB('f2').forEach(s=>{const R=brec(s);HB(98,seg(...trimSeg(s,160),R.w+60),2650-R.d,2650,beamTxt(s))});HB(3,LOWF,2570,2600,slabMeshInfo('2nd floor slab bars',LOWF))}
   if(i>=16&&i<=17)MAIN.forEach(c=>HB(98,sq(c[1],c[2],c[3]/2+60,c[3]/2+60),2650,6650,colCageInfo(c,'2nd storey',2650,5650,450,150,BAR2[c[0]],'full')));
@@ -1606,7 +1666,7 @@ function render(keepAnim){const st=STEPS[cur];$('rDim').setAttribute('aria-press
   $('viewLbl').textContent=v==='full'?'Whole house':v==='site'?'Foundation':'Close-up';
   $('stN').textContent=String(cur+1).padStart(2,'0');$('stOf').textContent=`of ${STEPS.length} · ${st.p}`;
   $('stTitle').textContent=st.t;$('stList').innerHTML=st.b.map(x=>`<li>${x}</li>`).join('');
-  $('stSpec').textContent=st.s;$('stWatch').textContent=st.w;bmCardUpdate();recStep();{const on=optNote(cur);$('stOpt').hidden=!on;$('stOpt').innerHTML=on}
+  $('stSpec').textContent=st.s;$('stWatch').textContent=st.w;{const on=cur===6||cur===7;$('sixCard').hidden=!on;if(on&&!$('sixBody').innerHTML)$('sixBody').innerHTML=sixHTML();$('sixOn').checked=SIX}bmCardUpdate();recStep();{const on=optNote(cur);$('stOpt').hidden=!on;$('stOpt').innerHTML=on}
   $('prog').style.width=((cur+1)/STEPS.length*100)+'%';
   $('bBack').disabled=cur===0;$('fB').disabled=cur===0;$('fX').textContent=cur===STEPS.length-1?'Start over ↺':'Next ›';$('fN').textContent=String(cur+1).padStart(2,'0')+' / '+STEPS.length;$('bNext').textContent=cur===STEPS.length-1?'Start over':'Next step';
   document.querySelectorAll('#phases button').forEach(b=>b.classList.toggle('on',b.dataset.p===st.p));
@@ -1639,7 +1699,7 @@ function cutData(i){const items=qty(i).filter(t=>t.k==='b');if(!items.length)ret
     rows+=`<tr><td>${t.lbl}</td><td>${t.d}mm<br>${GRL[t.g]}</td><td>${fm(Math.min(len,6))}m${len>6?` (run ${fm(len)}m)`:''}</td><td>${t.n} pcs</td><td>${note}</td></tr>`});
   Object.values(G).forEach(gr=>{const bins=[];gr.pcs.sort((a,b)=>b-a).forEach(p=>{let b=bins.find(x=>x.left>=p-1e-9);if(!b){b={left:6,ps:[]};bins.push(b)}b.left-=p;b.ps.push(p)});gr.bins=bins;gr.runBars=Math.ceil(gr.run/6);gr.tot=bins.length+gr.runBars});
   return{rows,G}}
-const CUTC={};function cutTot(i){const k=i+'|'+JSON.stringify(OPT)+JSON.stringify(EST);if(!(k in CUTC)){const d=cutData(i);CUTC[k]=d?Object.fromEntries(Object.entries(d.G).map(([a,g])=>[a,g.tot])):{}}return CUTC[k]}
+const CUTC={};function cutTot(i){const k=i+'|'+JSON.stringify(OPT)+JSON.stringify(EST)+SIX;if(!(k in CUTC)){const d=cutData(i);CUTC[k]=d?Object.fromEntries(Object.entries(d.G).map(([a,g])=>[a,g.tot])):{}}return CUTC[k]}
 function cutHTML(i){const D=cutData(i);if(!D)return '<p class="qnone">No rebar in this step.</p>';const{rows,G}=D;let sum='';
   Object.values(G).sort((a,b)=>a.d-b.d||GRO[a.g]-GRO[b.g]).forEach(gr=>{const bins=gr.bins,runBars=gr.runBars,tot=gr.tot;
     const off=bins.reduce((s,b)=>s+b.left,0),used=gr.pcs.reduce((s,p)=>s+p,0)+gr.run;
@@ -1738,6 +1798,7 @@ function bmCardUpdate(){const lev=BMLEV[cur];$('bmCard').hidden=!lev;if(!lev)ret
   if(sel.dataset.lev!==lev){sel.dataset.lev=lev;sel.innerHTML=L.map(s=>{const R=brec(s);return `<option value="${s.mk}">${s.mk} · ${m(segL(s)).toFixed(2)}m · ${R.w}×${R.d}${R.cant?' · cantilever':''}</option>`}).join('');if(!L.some(s=>s.mk===bmMark))bmMark=L[0].mk}
   sel.value=bmMark;const s=L.find(x=>x.mk===bmMark);$('bmFig').innerHTML=beamSVG(s);$('bmTxt').innerHTML=beamPlain(s).map(t=>`<li>${t}</li>`).join('')}
 $('bmSel').onchange=e=>{bmMark=e.target.value;bmCardUpdate()};
+$('sixOn').onchange=e=>{SIX=e.target.checked;try{localStorage.setItem('drb-six',SIX?'1':'0')}catch(err){}$('qty').dataset.step='';render(true)};
 /* rebar option controls */
 document.querySelectorAll('#opts select[data-k]').forEach(s=>{const k=s.dataset.k;s.innerHTML=OPTS[k].map(v=>`<option value="${v}">${v==='plan'?OPTPLAN[k]:optLbl(v)}</option>`).join('')});
 function optUI(){document.querySelectorAll('#opts select[data-k]').forEach(s=>{s.value=OPT[s.dataset.k];s.classList.toggle('g33',s.value!=='plan')});document.querySelectorAll('#opts select[data-e]').forEach(s=>s.value=String(EST[s.dataset.e]));const any=Object.values(OPT).some(v=>v!=='plan');$('optWarn').hidden=!any;$('optBadge').hidden=!any}
